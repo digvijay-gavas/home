@@ -77,6 +77,26 @@ class AudioTests(unittest.TestCase):
     def test_unrelated_speech(self):
         self.assertEqual(self.recognize("unrelated")[0], [])
 
+    def test_gemini_routes_open_dictation_despite_focused_vocabulary(self):
+        # Decode real local audio and inspect routing without contacting Google.
+        from llm_fallback import DEFAULT_MODEL
+        trigger = dict(self.config["triggers"][0], actions=[], vocabulary={
+            "enabled": True, "sentences": ["open window"],
+        }, llm_fallback={"enabled": True, "model": DEFAULT_MODEL})
+        calls = []
+        detector = CommandDetector([trigger], EventBus(), source="microphone",
+                                   on_action=lambda *args: calls.append(args))
+        with wave.open(str(ROOT / "test-audio" / "continuous.wav"), "rb") as audio:
+            engine = RecognitionEngine(self.model, audio.getframerate(), detector)
+            while data := audio.readframes(1600):
+                engine.feed(data)
+            engine.end()
+        self.assertEqual(len(calls), 1)
+        rule, event, _ = calls[0]
+        self.assertEqual(rule["kind"], "llm")
+        self.assertEqual(event["input"], "what is the time now")
+        self.assertEqual(event["recognition_mode"], "open_dictation")
+
     def test_event_vocabulary_preserves_continuous_and_paused_arguments(self):
         trigger = dict(self.config["triggers"][0], actions=[], vocabulary={
             "enabled": True,

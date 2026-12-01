@@ -22,6 +22,7 @@ from feedback import FeedbackPopup
 from event_log import EventLog, log_path
 from runtime import AlreadyRunning, LocalSignal, claim_listener, listener_running, send_signal
 from vocabulary import validate_vocabulary_settings
+from llm_fallback import DEFAULT_MODEL, DEFAULT_WORDS, read_api_key, save_api_key, validate_llm_settings
 
 ROOT = Path(__file__).resolve().parent
 DEFAULTS = {"id": "", "phrase": "", "event": "voice_command.received", "min_confidence": 0.8,
@@ -41,6 +42,7 @@ class AudioEventsApp:
         self.vocabulary = {}
         self.actions = []
         self.audio_feedback = {}
+        self.llm_fallback = {}
         self.saving = False
         self.closed = False
         self.mailbox = queue.Queue()
@@ -83,7 +85,7 @@ class AudioEventsApp:
         header.pack(fill="x")
         tk.Label(header, text="BOBO / SETTINGS", bg="#172d3b", fg="#7edacf", font=("Segoe UI", 10, "bold")).pack(anchor="w")
         tk.Label(header, text="Make it listen your way.", bg="#172d3b", fg="white", font=("Segoe UI", 22, "bold")).pack(anchor="w", pady=4)
-        tk.Label(header, text="Settings and local event history. Your listener runs separately. Everything stays offline.",
+        tk.Label(header, text="Settings and local event history. Optional Gemini fallback sends unmatched command text to Google.",
                  bg="#172d3b", fg="#c5d8e3", font=("Segoe UI", 10)).pack(anchor="w")
         self.tabs = ttk.Notebook(root)
         self.tabs.pack(fill="both", expand=True)
@@ -136,6 +138,9 @@ class AudioEventsApp:
         self.vocabulary_button = ttk.Button(right, text="Edit speech vocabulary…", command=self.edit_vocabulary)
         self.vocabulary_button.grid(row=12, column=0, columnspan=2, sticky="ew", pady=(7, 0))
         self.buttons.extend((save, preview, self.vocabulary_button))
+        llm_button = ttk.Button(right, text="Gemini fallback…", command=self.edit_llm_fallback)
+        llm_button.grid(row=13, column=0, columnspan=2, sticky="ew", pady=(7, 0))
+        self.buttons.append(llm_button)
         editors = ttk.Frame(left)
         editors.pack(fill="x", pady=(10, 0))
         for label, command in (("Edit command actions…", self.edit_actions), ("Audio feedback…", self.edit_audio_feedback)):
@@ -238,6 +243,7 @@ class AudioEventsApp:
         self.vocabulary = copy.deepcopy(trigger.get("vocabulary", {}))
         self.actions = copy.deepcopy(trigger.get("actions", []))
         self.audio_feedback = copy.deepcopy(trigger.get("audio_feedback", {}))
+        self.llm_fallback = copy.deepcopy(trigger.get("llm_fallback", {}))
         self._show_vocabulary_mode()
         for key, variable in self.fields.items():
             # Existing phrase-only triggers stay phrase-only until explicitly enabled.
@@ -266,6 +272,7 @@ class AudioEventsApp:
         self.vocabulary = {}
         self.actions = []
         self.audio_feedback = {}
+        self.llm_fallback = {}
         self._show_vocabulary_mode()
         self.triggers.selection_remove(*self.triggers.selection())
         for key, value in DEFAULTS.items():
@@ -285,7 +292,62 @@ class AudioEventsApp:
             trigger["actions"] = copy.deepcopy(self.actions)
         if self.audio_feedback or "audio_feedback" in trigger:
             trigger["audio_feedback"] = copy.deepcopy(self.audio_feedback)
+        if self.llm_fallback or "llm_fallback" in trigger:
+            trigger["llm_fallback"] = copy.deepcopy(self.llm_fallback)
         return trigger
+
+    def edit_llm_fallback(self):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Gemini fallback")
+        dialog.transient(self.root)
+        body = ttk.Frame(dialog, padding=18)
+        body.pack(fill="both", expand=True)
+        enabled = tk.BooleanVar(dialog, value=self.llm_fallback.get("enabled", False))
+        ttk.Checkbutton(body, text="Send unmatched commands to Gemini", variable=enabled).pack(anchor="w")
+        ttk.Label(body, text="Google receives the captured command text when no local action matches.\n"
+                  "The free tier may use submitted text to improve Google's products.\n"
+                  "Use a free-tier API project. Google controls availability and quotas.\n"
+                  "Enabling fallback uses open dictation for general questions.", justify="left").pack(anchor="w", pady=10)
+        model = tk.StringVar(dialog, value=self.llm_fallback.get("model", DEFAULT_MODEL))
+        max_words = tk.StringVar(dialog, value=str(self.llm_fallback.get("max_words", DEFAULT_WORDS)))
+        for label, variable in (("Model", model), ("Maximum reply words (5–80)", max_words)):
+            ttk.Label(body, text=label).pack(anchor="w", pady=(6, 2))
+            ttk.Entry(body, textvariable=variable, width=64).pack(fill="x")
+        ttk.Label(body, text="API key (saved locally, leave blank to keep the existing key)").pack(anchor="w", pady=(10, 2))
+        key = tk.StringVar(dialog)
+        ttk.Entry(body, textvariable=key, show="•", width=64).pack(fill="x")
+        try:
+            present = bool(read_api_key(self.config_path.parent))
+        except (OSError, ValueError):
+            present = False
+        ttk.Label(body, text="API key available." if present else "Add a key from aistudio.google.com/api-keys.").pack(anchor="w", pady=6)
+
+        def apply():
+            try:
+                settings = {"enabled": enabled.get(), "model": model.get().strip(), "max_words": int(max_words.get())}
+                validate_llm_settings(settings)
+                if settings["enabled"] and not self.fields["capture_arguments"].get():
+                    raise ValueError("Enable speech capture for this trigger first")
+                supplied_key = key.get().strip()
+                if settings["enabled"] and not supplied_key and not read_api_key(self.config_path.parent):
+                    raise ValueError("Add a Gemini API key to enable the fallback")
+                if supplied_key:
+                    save_api_key(self.config_path.parent, supplied_key)
+                self.llm_fallback = settings
+                if settings["enabled"]:
+                    self.vocabulary["enabled"] = False
+                    self.audio_feedback["speak_response"] = True
+                    self._show_vocabulary_mode()
+                self.dirty = True
+                self.notice.set("Gemini settings edited. Choose Save trigger to apply them.")
+                dialog.destroy()
+            except (ValueError, OSError) as error:
+                messagebox.showerror("Check Gemini settings", str(error), parent=dialog)
+
+        ttk.Button(body, text="Apply to trigger", command=apply).pack(side="right", pady=(10, 0))
+        ttk.Button(body, text="Cancel", command=dialog.destroy).pack(side="right", padx=8, pady=(10, 0))
+        dialog.wait_visibility()
+        dialog.grab_set()
 
     def edit_audio_feedback(self):
         dialog = tk.Toplevel(self.root)
@@ -481,7 +543,7 @@ class AudioEventsApp:
         dialog.grab_set()
 
     def _show_vocabulary_mode(self):
-        if self.vocabulary.get("enabled"):
+        if self.vocabulary.get("enabled") and not self.llm_fallback.get("enabled"):
             mode = "Focused vocabulary"
         elif self.vocabulary.get("aliases"):
             mode = "Open dictation + aliases"

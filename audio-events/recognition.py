@@ -5,7 +5,7 @@ from array import array
 from collections import deque
 
 from events import words
-from vocabulary import grammar_phrases, trigger_vocabulary
+from vocabulary import grammar_phrases, trigger_vocabulary, uses_focused_vocabulary
 
 
 class VocabularyStream:
@@ -54,7 +54,7 @@ class RecognitionEngine:
         self.on_wake_cue = on_wake_cue
         self.wake_output_active = wake_output_active
         self.audio_time = 0.0
-        self.needs_pre_roll = any(t.get("vocabulary", {}).get("enabled") for t in detector.triggers)
+        self.needs_pre_roll = any(uses_focused_vocabulary(t) for t in detector.triggers)
         self._reset_recognizers()
 
     def _reset_recognizers(self):
@@ -88,7 +88,7 @@ class RecognitionEngine:
         if self.vocabulary is not None:
             return
         match = self.detector.wake_match({"result": wake_words}, self.audio_time)
-        if not match or not match[0].get("vocabulary", {}).get("enabled"):
+        if not match or not uses_focused_vocabulary(match[0]):
             return
         trigger, matched, _ = match
         wake_end = matched[-1]["end"]

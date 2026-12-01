@@ -1,15 +1,47 @@
 # Bobo audio events
 
-An offline voice-trigger listener with command input and optional desktop
-feedback. These two speaking styles produce the same event and input:
+A local voice-trigger listener with command input, optional desktop feedback,
+and an opt-in Gemini fallback. These two speaking styles produce the same event and input:
 
 - “Hey Bobo, what is the time now?”
 - “Hey Bobo” → pause → “What is the time now?”
 
 It captures the words and can run a configured action for a matching command.
-No cloud account, API key, camera, or internet connection is needed at runtime.
-No audio or events are uploaded. Audio buffers and recent recognition results
-stay in bounded memory and are discarded. Audio is never saved by the listener.
+Recognition and configured actions work offline without an account or API key.
+When Gemini fallback is enabled, unmatched command text is sent to Google for a
+spoken answer. Audio is never uploaded or saved by the listener. Audio buffers
+and recent recognition results stay in bounded memory and are discarded.
+
+## Optional Gemini answers
+
+In Settings, select **Hey Bobo**, open **Gemini fallback…**, and enable it.
+Create a key at <https://aistudio.google.com/api-keys>, paste it into the masked
+API key field, choose **Apply to trigger**, then **Save trigger**. The running
+listener reloads saved trigger settings automatically.
+
+Local action matches take priority. For example, the configured time callback
+and Teamcenter script still run locally; an unmatched question such as
+“Hey Bobo, explain gravity” goes to Gemini. An action failure does not send the
+command to Gemini. Empty input, cancelled captures, and WAV tests never call it.
+
+Replies use the existing popup and spoken-response pipeline, including the
+selected voice. Enabling fallback enables spoken responses and uses open
+dictation so questions are not restricted to the event vocabulary. Spelling
+aliases still apply. Replies default to at most 40 words; this and the model ID
+can be changed in the dialog. Replies cannot run scripts or control the computer.
+
+The default is `gemini-3.5-flash-lite`. Google's
+[pricing page](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite)
+lists a free tier with quotas, and says free-tier content may be used to improve
+Google products. Only the captured command text and a fixed answer instruction
+are sent; audio, event history, configuration, and local action output stay local.
+Fallback is disabled by default and requires internet when enabled.
+
+The API key is saved separately as `gemini-api-key.txt` beside `config.json`,
+excluded from Git. It is a local plaintext file; treat it as a secret.
+Alternatively set `GEMINI_API_KEY` in the listener's environment; it takes
+priority over the saved key. Keys are never included in events or spoken output.
+Quota, connection, and API errors produce short spoken error responses.
 
 ## Install and launch
 

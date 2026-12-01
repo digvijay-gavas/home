@@ -1,4 +1,4 @@
-"""Offline microphone -> wake phrase + arguments -> JSON events."""
+"""Local microphone -> wake phrase + arguments -> events and optional Gemini replies."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +17,8 @@ from configuration import read_config
 from events import EventBus, words
 from event_log import EventLog, log_path
 from recognition import RecognitionEngine
-from vocabulary import grammar_phrases, trigger_vocabulary
+from vocabulary import grammar_phrases, trigger_vocabulary, uses_focused_vocabulary
+from llm_fallback import answer_unmatched
 
 ROOT = Path(__file__).resolve().parent
 
@@ -27,8 +28,7 @@ def validate_vocabulary(model, config):
         for word in words(trigger["phrase"]):
             if model.vosk_model_find_word(word) < 0:
                 raise ValueError(f"Model does not know {word!r}; choose another model or phrase")
-        vocabulary = trigger.get("vocabulary", {})
-        if vocabulary.get("enabled"):
+        if uses_focused_vocabulary(trigger):
             for phrase in grammar_phrases(trigger_vocabulary(trigger)):
                 for word in words(phrase):
                     if model.vosk_model_find_word(word) < 0:
@@ -239,7 +239,10 @@ def main(feedback=lambda update: None, stop_event=None, args=None):
                     if stop_event.is_set():
                         result = {"status": "cancelled", "response": "Listener stopped before the action started."}
                     else:
-                        result = run_action(rule, event, config_dir, on_output=progress)
+                        if rule["kind"] == "llm":
+                            result = answer_unmatched(event["input"], rule["settings"], config_dir)
+                        else:
+                            result = run_action(rule, event, config_dir, on_output=progress)
                 except Exception as error:
                     result = {"status": "error", "response": str(error)[:2000]}
                 complete(result)

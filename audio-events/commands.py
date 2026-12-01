@@ -5,7 +5,8 @@ import math
 import uuid
 
 from events import matching_phrases
-from vocabulary import apply_aliases
+from vocabulary import apply_aliases, uses_focused_vocabulary
+from llm_fallback import DEFAULT_MODEL
 from actions import match_action
 
 
@@ -105,11 +106,16 @@ class CommandDetector:
         vocabulary = trigger.get("vocabulary", {})
         if vocabulary.get("enabled") or vocabulary.get("aliases"):
             event["raw_input"] = session.get("raw_input", "")
-            event["recognition_mode"] = "event_vocabulary" if vocabulary.get("enabled") else "open_dictation"
+            event["recognition_mode"] = "event_vocabulary" if uses_focused_vocabulary(trigger) else "open_dictation"
         self.cooldowns[trigger["id"]] = audio_time + trigger["cooldown_seconds"]
         rule = None
-        if self.on_action and self.source == "microphone" and reason == "silence" and session.get("action_input_valid"):
-            rule = match_action(trigger, event["input"])
+        if self.on_action and self.source == "microphone" and reason == "silence":
+            local_rule = match_action(trigger, event["input"])
+            if local_rule and session.get("action_input_valid"):
+                rule = local_rule
+            fallback = trigger.get("llm_fallback", {})
+            if local_rule is None and event["input"].strip() and fallback.get("enabled"):
+                rule = {"kind": "llm", "target": fallback.get("model", DEFAULT_MODEL), "settings": dict(fallback)}
         payload = self._feedback_payload("complete", reason)
         self.active = None
         if rule:
