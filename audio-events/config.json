@@ -18,12 +18,19 @@
         {
           "kind": "callback",
           "target": "current_time",
-          "sentences": ["what is time", "what is the time", "what is the time now", "what time is it"]
+          "sentences": [
+            "what is time",
+            "what is the time",
+            "what is the time now",
+            "what time is it"
+          ]
         },
         {
           "kind": "script",
           "target": "examples/test-echo.bat",
-          "sentences": ["test echo"]
+          "sentences": [
+            "test echo"
+          ]
         }
       ],
       "vocabulary": {
@@ -35,12 +42,17 @@
           "team center": "Teamcenter",
           "rich client": "richclient"
         },
-        "enabled": true
+        "enabled": false
       },
       "audio_feedback": {
         "wake_cue": true,
         "speak_response": true,
         "voice": "female"
+      },
+      "llm_fallback": {
+        "enabled": true,
+        "model": "gemini-3.5-flash-lite",
+        "max_words": 40
       }
     },
     {
