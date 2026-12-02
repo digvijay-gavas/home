@@ -24,6 +24,9 @@ class AudioTests(unittest.TestCase):
         # use a shorter timeout than these fixtures expect.
         for trigger in cls.config["triggers"]:
             trigger["argument_timeout_seconds"] = 5.0
+            # Dictionary tests should not inherit the user's cloud setting.
+            # The fallback-specific check below enables it explicitly.
+            trigger.pop("llm_fallback", None)
         cls.model = Model(str(ROOT / cls.config["model_path"]))
 
     def recognize(self, name, triggers=None, on_wake_cue=None):

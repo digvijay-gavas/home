@@ -33,7 +33,7 @@ def validate_config(config):
         validate_actions(trigger.get("actions", []))
         validate_llm_settings(trigger.get("llm_fallback", {}))
         if trigger.get("llm_fallback", {}).get("enabled") and not trigger.get("capture_arguments", False):
-            raise ValueError("Enable speech capture to use Gemini fallback")
+            raise ValueError("Enable speech capture to use LLM fallback")
         validate_audio_feedback(trigger.get("audio_feedback", {}))
         if trigger.get("actions") and not trigger.get("capture_arguments", False):
             raise ValueError("Enable speech capture to use command actions")

@@ -43,3 +43,11 @@ class ControllerMenuTests(unittest.TestCase):
         self.control.menu.winfo_ismapped.return_value = True
         self.control.show_menu(SimpleNamespace(x_root=10, y_root=20))
         self.control.menu.tk_popup.assert_not_called()
+
+    @patch("controller.messagebox.showinfo")
+    @patch("controller.clear_claude_conversation")
+    def test_clear_menu_resets_only_this_bobo_conversation(self, clear, notice):
+        self.control.root = Mock()
+        self.control.clear_claude()
+        clear.assert_called_once_with(self.control.config)
+        notice.assert_called_once()

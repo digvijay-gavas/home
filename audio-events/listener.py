@@ -1,4 +1,4 @@
-"""Local microphone -> wake phrase + arguments -> events and optional Gemini replies."""
+"""Local microphone -> wake phrase + arguments -> events and optional LLM replies."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -218,6 +218,8 @@ def main(feedback=lambda update: None, stop_event=None, args=None):
 
         def complete(result):
             event["action"] = {"kind": rule["kind"], "target": rule["target"], **result}
+            if rule["kind"] == "llm":
+                event["action"]["provider"] = rule.get("provider", "gemini")
             event["response"] = result["response"]
             if last_queued and last_queued == event["response"]:
                 event["response_already_spoken"] = True
@@ -240,7 +242,7 @@ def main(feedback=lambda update: None, stop_event=None, args=None):
                         result = {"status": "cancelled", "response": "Listener stopped before the action started."}
                     else:
                         if rule["kind"] == "llm":
-                            result = answer_unmatched(event["input"], rule["settings"], config_dir)
+                            result = answer_unmatched(event["input"], rule["settings"], config_dir, args.config)
                         else:
                             result = run_action(rule, event, config_dir, on_output=progress)
                 except Exception as error:

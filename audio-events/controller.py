@@ -12,6 +12,7 @@ import tkinter as tk
 from tkinter import messagebox
 
 from runtime import AlreadyRunning, claim_listener, listener_running, send_signal
+from claude_fallback import clear_claude_conversation
 
 ROOT = Path(__file__).resolve().parent
 
@@ -50,6 +51,7 @@ class FloatingControl:
         self.menu.add_separator()
         self.menu.add_command(label="Settings", command=lambda: self.open_settings("settings"))
         self.menu.add_command(label="Event log", command=lambda: self.open_settings("event_log"))
+        self.menu.add_command(label="Clear Claude conversation", command=self.clear_claude)
         self.menu.add_separator()
         self.menu.add_command(label="Quit Bobo (stop listener)", command=self.quit)
         self.canvas.bind("<ButtonPress-1>", self.press)
@@ -130,6 +132,13 @@ class FloatingControl:
 
     def stop(self):
         send_signal(self.config, "stop")
+
+    def clear_claude(self):
+        try:
+            clear_claude_conversation(self.config)
+            messagebox.showinfo("Claude conversation cleared", "The next Claude question starts a fresh conversation.", parent=self.root)
+        except Exception:
+            messagebox.showerror("Cannot clear Claude conversation", "Could not update the local conversation file. Please try again.", parent=self.root)
 
     def open_settings(self, tab):
         if send_signal(self.config, tab):

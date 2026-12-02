@@ -1,20 +1,20 @@
 # Bobo audio events
 
 A local voice-trigger listener with command input, optional desktop feedback,
-and an opt-in Gemini fallback. These two speaking styles produce the same event and input:
+and an opt-in Gemini or Claude CLI fallback. These two speaking styles produce the same event and input:
 
 - “Hey Bobo, what is the time now?”
 - “Hey Bobo” → pause → “What is the time now?”
 
 It captures the words and can run a configured action for a matching command.
 Recognition and configured actions work offline without an account or API key.
-When Gemini fallback is enabled, unmatched command text is sent to Google for a
-spoken answer. Audio is never uploaded or saved by the listener. Audio buffers
+When LLM fallback is enabled, unmatched command text is sent to the selected
+provider for a spoken answer. Audio is never uploaded or saved by the listener. Audio buffers
 and recent recognition results stay in bounded memory and are discarded.
 
 ## Optional Gemini answers
 
-In Settings, select **Hey Bobo**, open **Gemini fallback…**, and enable it.
+In Settings, select **Hey Bobo**, open **LLM fallback…**, select **Gemini**, and enable it.
 Create a key at <https://aistudio.google.com/api-keys>, paste it into the masked
 API key field, choose **Apply to trigger**, then **Save trigger**. The running
 listener reloads saved trigger settings automatically.
@@ -42,6 +42,37 @@ excluded from Git. It is a local plaintext file; treat it as a secret.
 Alternatively set `GEMINI_API_KEY` in the listener's environment; it takes
 priority over the saved key. Keys are never included in events or spoken output.
 Quota, connection, and API errors produce short spoken error responses.
+
+## Claude CLI conversation
+
+Alternatively choose **Claude CLI** in **LLM fallback…**, apply, and save the
+trigger. Install Claude Code and sign in with `claude auth login` first. Restart
+Bobo after installing the CLI so it picks up PATH. No Gemini API key is needed.
+This uses your Claude CLI account and its plan or API usage limits; it is not
+an additional free service. The default model alias is `haiku` and can be changed.
+
+Unmatched spoken questions use a dedicated Bobo Claude conversation. Subsequent
+queries resume that conversation, including after restarting the listener.
+Configured local actions still run first and are not added to that conversation.
+Answers use the same short-response popup and voice settings as Gemini.
+
+Click the floating Bobo icon and choose **Clear Claude conversation** to start
+fresh on the next Claude query. Clearing also works while the listener is off.
+An in-flight reply from a cleared conversation is discarded. Clearing resets
+Bobo's session association; it does not delete the event log or Claude CLI's
+own saved transcripts. It does not affect unrelated Claude sessions.
+
+Claude receives the command text and the conversation's prior turns. Bobo runs
+the CLI without repository context, hooks, skills, MCP servers, or tools for
+reading files and running commands. It uses `--session-id` for the first turn
+and `--resume` for later turns, rather than joining your latest CLI conversation.
+See the official [Claude CLI documentation](https://code.claude.com/docs/en/headless).
+
+`config.claude.sqlite3` stores only the active session identifier and reset
+generation. The separate `config.claude.work` folder is the CLI working directory.
+Both are local and ignored by Git. Different config files get separate sessions.
+Calls time out after 60 seconds and report short spoken errors without speaking
+CLI diagnostics. Bobo requires a current CLI supporting `--safe-mode`.
 
 ## Install and launch
 

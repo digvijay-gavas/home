@@ -6,7 +6,7 @@ import uuid
 
 from events import matching_phrases
 from vocabulary import apply_aliases, uses_focused_vocabulary
-from llm_fallback import DEFAULT_MODEL
+from llm_fallback import fallback_model
 from actions import match_action
 
 
@@ -115,7 +115,7 @@ class CommandDetector:
                 rule = local_rule
             fallback = trigger.get("llm_fallback", {})
             if local_rule is None and event["input"].strip() and fallback.get("enabled"):
-                rule = {"kind": "llm", "target": fallback.get("model", DEFAULT_MODEL), "settings": dict(fallback)}
+                rule = {"kind": "llm", "target": fallback_model(fallback), "provider": fallback.get("provider", "gemini"), "settings": dict(fallback)}
         payload = self._feedback_payload("complete", reason)
         self.active = None
         if rule:

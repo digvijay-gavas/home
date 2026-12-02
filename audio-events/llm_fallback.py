@@ -1,4 +1,4 @@
-"""Opt-in text-only Gemini replies for unmatched voice commands."""
+"""Opt-in text-only LLM replies for unmatched voice commands."""
 
 import json
 import os
@@ -13,14 +13,22 @@ KEY_FILENAME = "gemini-api-key.txt"
 DEFAULT_WORDS = 40
 
 
+def fallback_model(settings):
+    return settings.get("model", "haiku" if settings.get("provider") == "claude_cli" else DEFAULT_MODEL)
+
+
 def validate_llm_settings(settings):
     if not isinstance(settings, dict):
         raise ValueError("LLM fallback must be an object")
     if type(settings.get("enabled", False)) is not bool:
-        raise ValueError("Enable Gemini must be true or false")
-    model = settings.get("model", DEFAULT_MODEL)
-    if not isinstance(model, str) or not re.fullmatch(r"gemini-[a-z0-9._-]{1,100}", model):
-        raise ValueError("Enter a Gemini model ID")
+        raise ValueError("Enable LLM fallback must be true or false")
+    provider = settings.get("provider", "gemini")
+    if provider not in ("gemini", "claude_cli"):
+        raise ValueError("Choose Gemini or Claude CLI")
+    model = fallback_model(settings)
+    pattern = r"gemini-[a-z0-9._-]{1,100}" if provider == "gemini" else r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}"
+    if not isinstance(model, str) or not re.fullmatch(pattern, model):
+        raise ValueError("Enter a valid model ID for the selected provider")
     count = settings.get("max_words", DEFAULT_WORDS)
     if type(count) is not int or not 5 <= count <= 80:
         raise ValueError("Reply length must be between 5 and 80 words")
@@ -69,14 +77,17 @@ def concise_reply(text, max_words):
     return normalized
 
 
-def answer_unmatched(text, settings, config_dir):
+def answer_unmatched(text, settings, config_dir, config_path=None):
     """Send only the command text and a fixed instruction. Never execute replies."""
     try:
         validate_llm_settings(settings)
         if not settings.get("enabled", False):
-            return {"status": "disabled", "response": "Gemini fallback is off."}
+            return {"status": "disabled", "response": "LLM fallback is off."}
         if not isinstance(text, str) or not text.strip() or len(text) > 2000:
             return {"status": "error", "response": "Please ask a shorter question."}
+        if settings.get("provider") == "claude_cli":
+            from claude_fallback import answer_claude
+            return answer_claude(text, settings, config_path or Path(config_dir) / "config.json")
         key = read_api_key(config_dir)
         if not key:
             return {"status": "error", "response": "Add a Gemini API key in settings to use the fallback."}

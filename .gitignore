@@ -19,5 +19,7 @@ audio-events/*.controls.json
 audio-events/test-audio/
 audio-events/local-actions/
 audio-events/gemini-api-key.txt
+audio-events/*.claude.sqlite3*
+audio-events/*.claude.work/
 lan-desktop/diagnostics*.xml
 lan-desktop/diagnostics*.json

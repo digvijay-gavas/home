@@ -79,11 +79,13 @@ class GeminiTests(unittest.TestCase):
 
 
 class FallbackRoutingTests(unittest.TestCase):
-    def recognize(self, text, fallback=True, source="microphone", confidence=1):
+    def recognize(self, text, fallback=True, source="microphone", confidence=1, provider="gemini"):
         calls, events = [], []
         trigger = {"id": "bobo", "phrase": "hey bobo", "event": "voice_command.received", "min_confidence": 0.8,
                    "cooldown_seconds": 2, "capture_arguments": True, "llm_fallback": dict(SETTINGS, enabled=fallback),
                    "actions": [{"kind": "callback", "target": "current_time", "sentences": ["what is time"]}]}
+        if provider == "claude_cli":
+            trigger["llm_fallback"].update(provider=provider, model="haiku")
         bus = EventBus()
         bus.subscribe(events.append)
         detector = CommandDetector([trigger], bus, source=source, on_action=lambda *args: calls.append(args))
@@ -109,3 +111,10 @@ class FallbackRoutingTests(unittest.TestCase):
             with self.subTest(args=args):
                 calls, _ = self.recognize(*args)
                 self.assertEqual(calls, [])
+
+    def test_claude_fallback_preserves_local_priority_and_provider_identity(self):
+        calls, _ = self.recognize("what is time", provider="claude_cli")
+        self.assertEqual(calls[0][0]["kind"], "callback")
+        calls, _ = self.recognize("what did i ask before", provider="claude_cli")
+        self.assertEqual(calls[0][0]["provider"], "claude_cli")
+        self.assertEqual(calls[0][0]["target"], "haiku")
