@@ -92,6 +92,9 @@ question, discards speaker echo, then captures your answer without another
 “Hey Bobo.” That answer returns to the same provider and session. An answer in
 this window is treated as dialogue even if its words match a configured action.
 After an ordinary final answer, Bobo returns to listening for the wake phrase.
+Greeting questions such as “How can I help you?” also open this window. If a
+valid structured reply ends in a question but incorrectly marks the flag false,
+Bobo keeps the follow-up window open rather than asking you to wake it again.
 
 **Follow-up listening limit** sets a hard capture window (default 10 seconds,
 range 3–120). Silence or an unfinished answer at the limit ends the window

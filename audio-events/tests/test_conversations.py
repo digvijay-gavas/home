@@ -51,6 +51,14 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(parse_reply('{"response":', settings)["response"], "")
         self.assertFalse(parse_reply("Which city?", {})["needs_follow_up"])
 
+    def test_greeting_question_keeps_listening_when_model_flag_is_wrong(self):
+        settings = {"follow_up_enabled": True, "max_words": 40}
+        result = parse_reply('{"response":"Hello! How can I help you today?","needs_follow_up":false}', settings)
+        self.assertTrue(result["needs_follow_up"])
+        self.assertEqual(result["response"], "Hello! How can I help you today?")
+        final = parse_reply('{"response":"Hello! It is nice to hear from you.","needs_follow_up":false}', settings)
+        self.assertFalse(final["needs_follow_up"])
+
     @patch.dict("os.environ", {"GEMINI_API_KEY": "fake-test-key"})
     @patch("llm_fallback.build_opener")
     def test_gemini_retains_turns_and_clear_discards_them(self, build):

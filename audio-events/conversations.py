@@ -16,8 +16,11 @@ def reply_instruction(settings):
                    "using one or two concise plain-text sentences. Admit uncertainty. You cannot access files or run commands. ")
     if settings.get("follow_up_enabled", False):
         instruction += ('Return ONLY a JSON object with "response" (the words to speak) and "needs_follow_up" (a boolean). '
-                        'When essential information is missing, ask one short question and set needs_follow_up=true. '
-                        'Otherwise give the answer and set needs_follow_up=false. Never ask unnecessary questions.')
+                        'Set needs_follow_up=true whenever you ask the user a question or invite their next reply, '
+                        'including greetings such as "How can I help you?". When essential information is missing, '
+                        'ask one short question and set needs_follow_up=true. '
+                        'Use needs_follow_up=false only when your reply is complete and no answer is expected. '
+                        'Do not end a final answer with an unnecessary question or invitation.')
     return instruction
 
 
@@ -35,6 +38,10 @@ def parse_reply(text, settings):
         if isinstance(structured, dict) and isinstance(structured.get("response"), str):
             text = structured["response"]
             follow_up = structured.get("needs_follow_up") is True
+            # A valid but contradictory false flag must not close the mic
+            # immediately after a spoken question (e.g. "How can I help?").
+            if structured.get("needs_follow_up") is False and text.rstrip().endswith("?"):
+                follow_up = True
         elif raw.startswith(("{", "[")):
             # Do not speak partial JSON or open the mic on malformed control data.
             text = ""
