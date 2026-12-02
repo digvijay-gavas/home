@@ -11,7 +11,7 @@ from actions import match_action
 
 
 class CommandDetector:
-    def __init__(self, triggers, bus, feedback=lambda update: None, source="microphone", on_action=None):
+    def __init__(self, triggers, bus, feedback=lambda update: None, source="microphone", on_action=None, on_state=lambda phase, timeout=None: None):
         self.triggers = triggers
         self.bus = bus
         self.feedback = feedback
@@ -19,6 +19,20 @@ class CommandDetector:
         self.on_action = on_action
         self.active = None
         self.cooldowns = {}
+        self.on_state = on_state
+
+    def begin_follow_up(self, trigger, audio_time, timeout, generation):
+        import copy
+        trigger = copy.deepcopy(trigger)
+        trigger["llm_fallback"]["_continuation_generation"] = generation
+        trigger["argument_timeout_seconds"] = timeout
+        trigger["max_argument_seconds"] = timeout
+        self.active = {"id": str(uuid.uuid4()), "trigger": trigger, "confidence": 1,
+                       "wake_end": audio_time, "input": "", "last_word_end": None,
+                       "follow_up": True, "follow_up_deadline": audio_time + timeout,
+                       "wake_cue_sent": True}
+        self.on_state("follow_up", timeout)
+        self._feedback("listening")
 
     def wake_match(self, wake_result, audio_time):
         if self.active is None:
@@ -36,6 +50,7 @@ class CommandDetector:
                 "wake_end": matched[-1]["end"], "input": "", "last_word_end": None,
             }
             self._feedback("listening")
+            self.on_state("first")
             if not trigger.get("capture_arguments", False):
                 return self.finish(audio_time, "trigger_only")
         if self.active is None:
@@ -65,6 +80,8 @@ class CommandDetector:
         if argument_words:
             session["last_word_end"] = argument_words[-1]["end"]
         trigger = session["trigger"]
+        if session.get("follow_up") and audio_time >= session["follow_up_deadline"]:
+            return self.finish(audio_time, "follow_up_timeout")
         capture_elapsed = audio_time - session.get("input_wait_start", session["wake_end"])
         if capture_elapsed >= trigger.get("max_argument_seconds", 15.0):
             return self.finish(audio_time, "max_duration")
@@ -84,7 +101,7 @@ class CommandDetector:
         if trigger.get("show_feedback", False):
             return {"phase": phase, "session_id": session["id"], "phrase": trigger["phrase"],
                     "input": session["input"], "event": trigger["event"],
-                    "cooldown_seconds": trigger["cooldown_seconds"], "reason": reason}
+                    "cooldown_seconds": trigger["cooldown_seconds"], "reason": reason, "follow_up": session.get("follow_up", False)}
         return None
 
     def _feedback(self, phase, reason=None):
@@ -103,6 +120,8 @@ class CommandDetector:
             "trigger_id": trigger["id"], "phrase": trigger["phrase"],
             "confidence": round(session["confidence"], 4), "input": session["input"], "reason": reason,
         }
+        if session.get("follow_up"):
+            event["follow_up"] = True
         vocabulary = trigger.get("vocabulary", {})
         if vocabulary.get("enabled") or vocabulary.get("aliases"):
             event["raw_input"] = session.get("raw_input", "")
@@ -110,7 +129,7 @@ class CommandDetector:
         self.cooldowns[trigger["id"]] = audio_time + trigger["cooldown_seconds"]
         rule = None
         if self.on_action and self.source == "microphone" and reason == "silence":
-            local_rule = match_action(trigger, event["input"])
+            local_rule = None if session.get("follow_up") else match_action(trigger, event["input"])
             if local_rule and session.get("action_input_valid"):
                 rule = local_rule
             fallback = trigger.get("llm_fallback", {})
@@ -119,8 +138,10 @@ class CommandDetector:
         payload = self._feedback_payload("complete", reason)
         self.active = None
         if rule:
+            self.on_state("thinking")
             self.on_action(rule, event, payload)
         else:
+            self.on_state("wake")
             if payload:
                 self.feedback(payload)
             self.bus.publish(event)
@@ -130,3 +151,4 @@ class CommandDetector:
         if self.active:
             self._feedback("cancelled", reason)
             self.active = None
+            self.on_state("wake")

@@ -21,5 +21,7 @@ audio-events/local-actions/
 audio-events/gemini-api-key.txt
 audio-events/*.claude.sqlite3*
 audio-events/*.claude.work/
+audio-events/*.gemini.sqlite3*
+audio-events/*.listener-status.json
 lan-desktop/diagnostics*.xml
 lan-desktop/diagnostics*.json

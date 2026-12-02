@@ -80,6 +80,21 @@ class AudioTests(unittest.TestCase):
     def test_unrelated_speech(self):
         self.assertEqual(self.recognize("unrelated")[0], [])
 
+    def test_follow_up_recognizes_real_speech_without_a_wake_phrase(self):
+        calls = []
+        trigger = dict(self.config["triggers"][0], actions=[], llm_fallback={"enabled": True}, vocabulary={})
+        detector = CommandDetector([trigger], EventBus(), source="microphone", on_action=lambda *args: calls.append(args))
+        with wave.open(str(ROOT / "test-audio/unrelated.wav"), "rb") as audio:
+            engine = RecognitionEngine(self.model, audio.getframerate(), detector)
+            engine.begin_follow_up(trigger, 20, "test-generation")
+            while data := audio.readframes(1600):
+                engine.feed(data)
+            engine.end()
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0][1]["follow_up"])
+        self.assertIn("weather", calls[0][1]["input"])
+        self.assertEqual(calls[0][0]["settings"]["_continuation_generation"], "test-generation")
+
     def test_gemini_routes_open_dictation_despite_focused_vocabulary(self):
         # Decode real local audio and inspect routing without contacting Google.
         from llm_fallback import DEFAULT_MODEL

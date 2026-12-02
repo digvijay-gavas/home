@@ -12,7 +12,8 @@ import tkinter as tk
 from tkinter import messagebox
 
 from runtime import AlreadyRunning, claim_listener, listener_running, send_signal
-from claude_fallback import clear_claude_conversation
+from conversations import clear_conversations
+from listening_status import ListeningStatus, icon_frame
 
 ROOT = Path(__file__).resolve().parent
 
@@ -31,6 +32,7 @@ class FloatingControl:
         self.settings_child = None
         self.quit_deadline = 0
         self.rendered_status = None
+        self.listening_status = ListeningStatus(self.config)
         root.title("Bobo · Floating control")
         root.overrideredirect(True)
         root.attributes("-topmost", True)
@@ -41,7 +43,8 @@ class FloatingControl:
         self.canvas = tk.Canvas(root, width=68, height=68, bg="#ff00ff", highlightthickness=0, cursor="hand2")
         self.canvas.pack()
         self.canvas.create_oval(3, 3, 65, 65, fill="#173749", outline="#80d7ce", width=2)
-        self.canvas.create_text(34, 31, text="B", fill="white", font=("Segoe UI", 25, "bold"))
+        self.glyph = self.canvas.create_text(34, 31, text="B", fill="white", font=("Segoe UI", 25, "bold"))
+        self.ring = self.canvas.create_arc(1, 1, 67, 67, style="arc", start=90, extent=359, outline="#63dfaa", width=2)
         self.dot = self.canvas.create_oval(47, 48, 61, 62, fill="#e2a756", outline="#173749", width=2)
         self.menu = tk.Menu(root, tearoff=False, font=("Segoe UI", 10))
         self.menu.add_command(label="Listener off", state="disabled")
@@ -51,7 +54,7 @@ class FloatingControl:
         self.menu.add_separator()
         self.menu.add_command(label="Settings", command=lambda: self.open_settings("settings"))
         self.menu.add_command(label="Event log", command=lambda: self.open_settings("event_log"))
-        self.menu.add_command(label="Clear Claude conversation", command=self.clear_claude)
+        self.menu.add_command(label="Clear LLM conversations", command=self.clear_claude)
         self.menu.add_separator()
         self.menu.add_command(label="Quit Bobo (stop listener)", command=self.quit)
         self.canvas.bind("<ButtonPress-1>", self.press)
@@ -81,6 +84,7 @@ class FloatingControl:
         left, top = self.user32.GetSystemMetrics(76), self.user32.GetSystemMetrics(77)
         width, height = self.user32.GetSystemMetrics(78), self.user32.GetSystemMetrics(79)
         self.move(max(left, min(x, left + width - 68)), max(top, min(y, top + height - 68)))
+        self.animate()
         self.poll()
 
     def move(self, x, y):
@@ -135,10 +139,19 @@ class FloatingControl:
 
     def clear_claude(self):
         try:
-            clear_claude_conversation(self.config)
-            messagebox.showinfo("Claude conversation cleared", "The next Claude question starts a fresh conversation.", parent=self.root)
+            clear_conversations(self.config)
+            messagebox.showinfo("Conversations cleared", "Follow-up listening stops. Your next LLM question starts a fresh conversation.", parent=self.root)
         except Exception:
-            messagebox.showerror("Cannot clear Claude conversation", "Could not update the local conversation file. Please try again.", parent=self.root)
+            messagebox.showerror("Cannot clear conversations", "Could not update the local conversation file. Please try again.", parent=self.root)
+
+    def animate(self):
+        frame = icon_frame(self.listening_status.read(), self.running)
+        self.canvas.itemconfigure(self.glyph, text=frame["glyph"])
+        self.canvas.itemconfigure(self.ring, outline=frame["color"], width=frame["width"], start=frame["start"], extent=frame["extent"])
+        if not self.menu.winfo_ismapped() and frame["label"] != getattr(self, "phase_label", None):
+            self.menu.entryconfigure(0, label=frame["label"])
+            self.phase_label = frame["label"]
+        self.root.after(80, self.animate)
 
     def open_settings(self, tab):
         if send_signal(self.config, tab):

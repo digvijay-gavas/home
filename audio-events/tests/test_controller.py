@@ -45,9 +45,21 @@ class ControllerMenuTests(unittest.TestCase):
         self.control.menu.tk_popup.assert_not_called()
 
     @patch("controller.messagebox.showinfo")
-    @patch("controller.clear_claude_conversation")
+    @patch("controller.clear_conversations")
     def test_clear_menu_resets_only_this_bobo_conversation(self, clear, notice):
         self.control.root = Mock()
         self.control.clear_claude()
         clear.assert_called_once_with(self.control.config)
         notice.assert_called_once()
+
+    def test_animation_does_not_reconfigure_a_posted_menu(self):
+        self.control.root = Mock()
+        self.control.listening_status = Mock()
+        self.control.listening_status.read.return_value = {"phase": "thinking"}
+        self.control.glyph, self.control.ring = "glyph", "ring"
+        self.control.running = True
+        self.control.menu.winfo_ismapped.return_value = True
+        self.control.animate()
+        self.control.menu.entryconfigure.assert_not_called()
+        self.control.canvas.itemconfigure.assert_called()
+        self.control.root.after.assert_called_once()

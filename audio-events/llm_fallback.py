@@ -5,8 +5,10 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import sqlite3
 from urllib.error import HTTPError, URLError
 from urllib.request import build_opener, HTTPRedirectHandler, Request
+from conversations import Conversation, parse_reply, reply_instruction
 
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 KEY_FILENAME = "gemini-api-key.txt"
@@ -32,6 +34,14 @@ def validate_llm_settings(settings):
     count = settings.get("max_words", DEFAULT_WORDS)
     if type(count) is not int or not 5 <= count <= 80:
         raise ValueError("Reply length must be between 5 and 80 words")
+    if settings.get("session_mode", "timed") not in ("timed", "until_cleared"):
+        raise ValueError("Choose a timed session or until cleared")
+    for field, default, low, high in (("session_seconds", 300, 5, 86400), ("follow_up_timeout_seconds", 10, 3, 120)):
+        value = settings.get(field, default)
+        if type(value) is not int or not low <= value <= high:
+            raise ValueError(f"{field} must be between {low} and {high} seconds")
+    if type(settings.get("follow_up_enabled", False)) is not bool:
+        raise ValueError("Follow-up listening must be true or false")
 
 
 def read_api_key(config_dir):
@@ -78,7 +88,7 @@ def concise_reply(text, max_words):
 
 
 def answer_unmatched(text, settings, config_dir, config_path=None):
-    """Send only the command text and a fixed instruction. Never execute replies."""
+    """Send command text and active conversation context. Never execute replies."""
     try:
         validate_llm_settings(settings)
         if not settings.get("enabled", False):
@@ -92,16 +102,21 @@ def answer_unmatched(text, settings, config_dir, config_path=None):
         if not key:
             return {"status": "error", "response": "Add a Gemini API key in settings to use the fallback."}
         model = settings.get("model", DEFAULT_MODEL)
-        max_words = settings.get("max_words", DEFAULT_WORDS)
+        store = Conversation(config_path or Path(config_dir) / "config.json", "gemini")
+        generation, _, history = store.begin(settings)
+        if settings.get("_continuation_generation", generation) != generation:
+            return {"status": "cancelled", "response": "The conversation ended. Please use the wake phrase to start again."}
+        contents = history + [{"role": "user", "parts": [{"text": text.strip()}]}]
         payload = {
-            "systemInstruction": {"parts": [{"text": (
-                f"You are Bobo, a spoken question-answer assistant. Reply in at most {max_words} words "
-                "using one or two concise sentences of plain text. Admit uncertainty. "
-                "Never claim you ran a command or accessed the user's computer."
-            )}]},
-            "contents": [{"role": "user", "parts": [{"text": text.strip()}]}],
+            "systemInstruction": {"parts": [{"text": reply_instruction(settings)}]},
+            "contents": contents,
             "generationConfig": {"maxOutputTokens": 512, "candidateCount": 1},
         }
+        if settings.get("follow_up_enabled", False):
+            payload["generationConfig"].update(responseMimeType="application/json", responseSchema={
+                "type": "OBJECT", "properties": {"response": {"type": "STRING"}, "needs_follow_up": {"type": "BOOLEAN"}},
+                "required": ["response", "needs_follow_up"],
+            })
         request = Request(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             data=json.dumps(payload).encode("utf-8"),
@@ -118,10 +133,13 @@ def answer_unmatched(text, settings, config_dir, config_path=None):
         if candidate.get("finishReason") not in (None, "STOP", "MAX_TOKENS"):
             return {"status": "error", "response": "Gemini could not provide a reply to that question."}
         parts = candidate.get("content", {}).get("parts", [])
-        reply = concise_reply(" ".join(part.get("text", "") for part in parts if not part.get("thought")), max_words)
-        if not reply:
+        raw_reply = " ".join(part.get("text", "") for part in parts if not part.get("thought"))
+        reply = parse_reply(raw_reply, settings)
+        if not reply["response"]:
             return {"status": "error", "response": "Gemini returned no spoken reply. Please try again."}
-        return {"status": "ok", "response": reply}
+        if not store.remember(generation, "gemini", contents + [{"role": "model", "parts": [{"text": reply["response"]}]}]):
+            return {"status": "cancelled", "response": "The conversation was cleared. Please ask again."}
+        return {"status": "ok", **reply, "conversation_generation": generation}
     except HTTPError as error:
         if error.code == 429:
             message = "Gemini's request quota is busy or exhausted. Try again later."
@@ -133,7 +151,7 @@ def answer_unmatched(text, settings, config_dir, config_path=None):
             message = "Gemini is unavailable right now. Please try again later."
         error.close()
         return {"status": "error", "response": message}
-    except (URLError, TimeoutError, OSError):
+    except (URLError, TimeoutError, OSError, sqlite3.Error):
         return {"status": "error", "response": "Could not reach Gemini. Check your internet connection."}
     except (ValueError, TypeError, AttributeError, KeyError, IndexError):
         return {"status": "error", "response": "Check the Gemini settings or try your question again."}

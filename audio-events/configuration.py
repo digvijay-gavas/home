@@ -35,6 +35,9 @@ def validate_config(config):
         if trigger.get("llm_fallback", {}).get("enabled") and not trigger.get("capture_arguments", False):
             raise ValueError("Enable speech capture to use LLM fallback")
         validate_audio_feedback(trigger.get("audio_feedback", {}))
+        if (trigger.get("llm_fallback", {}).get("enabled") and trigger["llm_fallback"].get("follow_up_enabled") and
+                not trigger.get("audio_feedback", {}).get("speak_response")):
+            raise ValueError("Enable spoken responses to use LLM follow-up listening")
         if trigger.get("actions") and not trigger.get("capture_arguments", False):
             raise ValueError("Enable speech capture to use command actions")
         if "vocabulary" in trigger:

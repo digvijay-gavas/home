@@ -136,6 +136,8 @@ class RecognitionEngine:
             self.history.extend(full_words)
             self.debug(full_result)
         retention = max(t.get("max_argument_seconds", 15.0) for t in self.detector.triggers) + 10
+        if active:
+            retention = max(retention, active["trigger"].get("max_argument_seconds", 15.0) + 10)
         self.history = [w for w in self.history if w["end"] > self.audio_time - retention]
         transcript = self.history if full_final else self.history + full_words
         wake_final = self.wake.AcceptWaveform(data)
@@ -168,3 +170,7 @@ class RecognitionEngine:
     def cancel(self):
         self.detector.cancel()
         self._reset_recognizers()
+
+    def begin_follow_up(self, trigger, timeout, generation):
+        self._reset_recognizers()
+        self.detector.begin_follow_up(trigger, self.audio_time, timeout, generation)

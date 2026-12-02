@@ -17,6 +17,11 @@ SETTINGS = {"enabled": True, "model": "gemini-3.5-flash-lite", "max_words": 12}
 
 
 class GeminiTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+
     @patch.dict(os.environ, {"GEMINI_API_KEY": "fake-test-key"})
     @patch("llm_fallback.build_opener")
     def test_only_command_text_is_sent_and_reply_is_bounded(self, build):
@@ -25,7 +30,7 @@ class GeminiTests(unittest.TestCase):
             {"text": "private thought", "thought": True},
             {"text": " ".join(["word"] * 30)},
         ]}}]}).encode()
-        result = answer_unmatched("explain gravity", SETTINGS, Path.cwd())
+        result = answer_unmatched("explain gravity", SETTINGS, self.root)
         self.assertEqual(result["status"], "ok")
         self.assertLessEqual(len(result["response"].split()), 12)
         self.assertNotIn("private thought", result["response"])
@@ -54,13 +59,13 @@ class GeminiTests(unittest.TestCase):
         open_request = build.return_value.open
         for error in (HTTPError("https://example.invalid", 429, "quota", {}, io.BytesIO(b"secret")), URLError("unreachable")):
             open_request.side_effect = error
-            result = answer_unmatched("hello", SETTINGS, Path.cwd())
+            result = answer_unmatched("hello", SETTINGS, self.root)
             self.assertEqual(result["status"], "error")
             self.assertNotIn("secret", result["response"])
         open_request.side_effect = None
         response = open_request.return_value.__enter__.return_value
         response.read.return_value = b'{"candidates":[{"finishReason":"SAFETY"}]}'
-        self.assertEqual(answer_unmatched("hello", SETTINGS, Path.cwd())["status"], "error")
+        self.assertEqual(answer_unmatched("hello", SETTINGS, self.root)["status"], "error")
 
     def test_key_storage_is_separate_and_environment_takes_priority(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"GEMINI_API_KEY": ""}):

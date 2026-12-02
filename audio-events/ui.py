@@ -23,6 +23,7 @@ from event_log import EventLog, log_path
 from runtime import AlreadyRunning, LocalSignal, claim_listener, listener_running, send_signal
 from vocabulary import validate_vocabulary_settings
 from llm_fallback import DEFAULT_MODEL, DEFAULT_WORDS, fallback_model, read_api_key, save_api_key, validate_llm_settings
+from conversations import session_mode
 
 ROOT = Path(__file__).resolve().parent
 DEFAULTS = {"id": "", "phrase": "", "event": "voice_command.received", "min_confidence": 0.8,
@@ -300,8 +301,18 @@ class AudioEventsApp:
         dialog = tk.Toplevel(self.root)
         dialog.title("LLM fallback")
         dialog.transient(self.root)
-        body = ttk.Frame(dialog, padding=18)
-        body.pack(fill="both", expand=True)
+        footer = ttk.Frame(dialog, padding=10)
+        footer.pack(side="bottom", fill="x")
+        viewport = tk.Canvas(dialog, highlightthickness=0, width=660, height=min(760, dialog.winfo_screenheight() - 160))
+        scrollbar = ttk.Scrollbar(dialog, orient="vertical", command=viewport.yview)
+        scrollbar.pack(side="right", fill="y")
+        viewport.pack(side="left", fill="both", expand=True)
+        viewport.configure(yscrollcommand=scrollbar.set)
+        body = ttk.Frame(viewport, padding=18)
+        window = viewport.create_window((0, 0), window=body, anchor="nw")
+        body.bind("<Configure>", lambda _: viewport.configure(scrollregion=viewport.bbox("all")))
+        viewport.bind("<Configure>", lambda event: viewport.itemconfigure(window, width=event.width))
+        dialog.bind("<MouseWheel>", lambda event: viewport.yview_scroll(-int(event.delta / 120), "units"))
         enabled = tk.BooleanVar(dialog, value=self.llm_fallback.get("enabled", False))
         ttk.Checkbutton(body, text="Send unmatched commands to an LLM", variable=enabled).pack(anchor="w")
         providers = {"Gemini": "gemini", "Claude CLI": "claude_cli"}
@@ -311,7 +322,7 @@ class AudioEventsApp:
         choice.pack(fill="x")
         ttk.Label(body, text="Gemini sends command text to Google; free-tier text may improve its products.\n"
                   "Claude CLI uses your CLI login and plan, and remembers follow-up questions.\n"
-                  "Clear its context from the Bobo icon menu: Clear Claude conversation.\n"
+                  "Clear context from the Bobo icon menu: Clear LLM conversations.\n"
                   "Both require internet. Local actions still take priority.\n"
                   "Enabling fallback uses open dictation for general questions.", justify="left").pack(anchor="w", pady=10)
         model = tk.StringVar(dialog, value=fallback_model(self.llm_fallback))
@@ -319,6 +330,20 @@ class AudioEventsApp:
         for label, variable in (("Model", model), ("Maximum reply words (5–80)", max_words)):
             ttk.Label(body, text=label).pack(anchor="w", pady=(6, 2))
             ttk.Entry(body, textvariable=variable, width=64).pack(fill="x")
+        lifetime = tk.StringVar(dialog, value="Until cleared" if session_mode(self.llm_fallback) == "until_cleared" else "Timed (idle)")
+        ttk.Label(body, text="Continue the same conversation").pack(anchor="w", pady=(8, 2))
+        ttk.Combobox(body, textvariable=lifetime, values=("Timed (idle)", "Until cleared"), state="readonly").pack(fill="x")
+        session_seconds = tk.StringVar(dialog, value=str(self.llm_fallback.get("session_seconds", 300)))
+        ttk.Label(body, text="Session idle timeout in seconds (5–86400; timed mode)").pack(anchor="w", pady=(6, 2))
+        session_entry = ttk.Entry(body, textvariable=session_seconds)
+        session_entry.pack(fill="x")
+        lifetime.trace_add("write", lambda *_: session_entry.configure(state="normal" if lifetime.get() == "Timed (idle)" else "disabled"))
+        session_entry.configure(state="normal" if lifetime.get() == "Timed (idle)" else "disabled")
+        follow_up = tk.BooleanVar(dialog, value=self.llm_fallback.get("follow_up_enabled", False))
+        ttk.Checkbutton(body, text="Listen without the wake phrase when the LLM asks for more information", variable=follow_up).pack(anchor="w", pady=(10, 2))
+        follow_up_seconds = tk.StringVar(dialog, value=str(self.llm_fallback.get("follow_up_timeout_seconds", 10)))
+        ttk.Label(body, text="Follow-up listening limit in seconds (3–120)").pack(anchor="w", pady=(6, 2))
+        ttk.Entry(body, textvariable=follow_up_seconds).pack(fill="x")
         ttk.Label(body, text="API key (saved locally, leave blank to keep the existing key)").pack(anchor="w", pady=(10, 2))
         key = tk.StringVar(dialog)
         key_entry = ttk.Entry(body, textvariable=key, show="•", width=64)
@@ -346,6 +371,9 @@ class AudioEventsApp:
         def apply():
             try:
                 settings = {"enabled": enabled.get(), "provider": providers[provider.get()], "model": model.get().strip(), "max_words": int(max_words.get())}
+                settings.update(session_mode="until_cleared" if lifetime.get() == "Until cleared" else "timed",
+                                session_seconds=int(session_seconds.get()), follow_up_enabled=follow_up.get(),
+                                follow_up_timeout_seconds=int(follow_up_seconds.get()))
                 validate_llm_settings(settings)
                 if settings["enabled"] and not self.fields["capture_arguments"].get():
                     raise ValueError("Enable speech capture for this trigger first")
@@ -365,8 +393,8 @@ class AudioEventsApp:
             except (ValueError, OSError) as error:
                 messagebox.showerror("Check LLM settings", str(error), parent=dialog)
 
-        ttk.Button(body, text="Apply to trigger", command=apply).pack(side="right", pady=(10, 0))
-        ttk.Button(body, text="Cancel", command=dialog.destroy).pack(side="right", padx=8, pady=(10, 0))
+        ttk.Button(footer, text="Apply to trigger", command=apply).pack(side="right")
+        ttk.Button(footer, text="Cancel", command=dialog.destroy).pack(side="right", padx=8)
         dialog.wait_visibility()
         dialog.grab_set()
 

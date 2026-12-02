@@ -29,6 +29,8 @@ class FeedbackPopup:
         phase = update["phase"]
         self.heading.set({"listening": "Listening…", "running": "Running action…",
                           "complete": "Event received", "cancelled": "Cancelled"}[phase])
+        if phase == "listening" and update.get("follow_up"):
+            self.heading.set("Listening for your answer…")
         self.phrase.set(update["phrase"])
         self.input.set(update["input"] or ("What would you like to say?" if phase == "listening" else "No input heard"))
         self.text.configure(state="normal")
@@ -38,7 +40,9 @@ class FeedbackPopup:
             self.text.insert("end", "\n\n" + update["response"])
         self.text.see("end")
         self.text.configure(state="disabled")
-        self.details.set(update["event"] if phase == "complete" else "Offline · audio stays on this computer")
+        self.details.set(update["event"] if phase == "complete" else
+                         "Reply without the wake phrase · audio decoded locally" if update.get("follow_up") else
+                         "Audio decoded locally · LLM text uses your selected provider")
         if phase in ("complete", "cancelled"):
             self.dismiss_timer = self.root.after(int(update["cooldown_seconds"] * 1000), self.hide)
 

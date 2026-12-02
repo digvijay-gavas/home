@@ -3,7 +3,7 @@
 Independent projects in this repository:
 
 - **[lan-desktop](lan-desktop/)** — browser access to the Windows desktop over the LAN (instructions below).
-- **[audio-events](audio-events/README.md)** — local voice triggers with command input, feedback popups, a settings editor, and optional Gemini or conversational Claude CLI answers for unmatched commands.
+- **[audio-events](audio-events/README.md)** — local voice triggers with command input, feedback popups, an animated control, and timed Gemini or Claude CLI conversations with spoken follow-ups.
 
 Browser access to this Windows Home computer over the local network.
 

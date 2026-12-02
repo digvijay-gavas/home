@@ -19,6 +19,8 @@ from event_log import EventLog, log_path
 from recognition import RecognitionEngine
 from vocabulary import grammar_phrases, trigger_vocabulary, uses_focused_vocabulary
 from llm_fallback import answer_unmatched
+from conversations import Conversation, session_mode
+from listening_status import ListeningStatus
 
 ROOT = Path(__file__).resolve().parent
 
@@ -97,6 +99,12 @@ def main(feedback=lambda update: None, stop_event=None, args=None):
     audio_slots = threading.BoundedSemaphore(8)
     pending_playback = 0
     config_dir = args.config.resolve().parent
+    status = ListeningStatus(args.config)
+    continuations = queue.Queue()
+
+    def state(phase, timeout=None):
+        if not args.wav:
+            status.write(phase, timeout)
 
     def discard_queued_audio():
         while True:
@@ -144,6 +152,7 @@ def main(feedback=lambda update: None, stop_event=None, args=None):
                 pending_playback += 1
                 playing.set()
                 playback_idle.clear()
+                state("speaking")
             try:
                 return audio_executor.submit(play_feedback, clip, spoken, cue, wake, voice)
             except RuntimeError:
@@ -161,6 +170,7 @@ def main(feedback=lambda update: None, stop_event=None, args=None):
                 disrupted.set()
                 playing.clear()
                 playback_idle.set()
+                state("off" if stop_event.is_set() else "wake")
         audio_slots.release()
 
     def play_feedback(clip, spoken, cue, wake, voice):
@@ -226,6 +236,8 @@ def main(feedback=lambda update: None, stop_event=None, args=None):
             if popup:
                 feedback(dict(popup, action_result=True, response=result["response"]))
             bus.publish(event)
+            if not playing.is_set():
+                state("wake")
 
         if not action_slot.acquire(blocking=False):
             complete({"status": "busy", "response": "Another action is running. Try again when it finishes."})
@@ -248,6 +260,10 @@ def main(feedback=lambda update: None, stop_event=None, args=None):
                 except Exception as error:
                     result = {"status": "error", "response": str(error)[:2000]}
                 complete(result)
+                if (rule["kind"] == "llm" and result.get("status") == "ok" and
+                        result.get("needs_follow_up") is True and rule["settings"].get("follow_up_enabled") and
+                        settings.get("speak_response") and not stop_event.is_set()):
+                    continuations.put((trigger["id"], dict(rule["settings"]), result.get("conversation_generation")))
             finally:
                 action_slot.release()
 
@@ -257,7 +273,7 @@ def main(feedback=lambda update: None, stop_event=None, args=None):
     debug = (lambda result: print(json.dumps(result), file=sys.stderr)) if args.debug else (lambda result: None)
 
     def make_engine(current, sample_rate):
-        detector = CommandDetector(current["triggers"], bus, feedback, "wav" if args.wav else "microphone", on_action)
+        detector = CommandDetector(current["triggers"], bus, feedback, "wav" if args.wav else "microphone", on_action, state)
         cue = play_wake_feedback if not args.wav and any(
             t.get("audio_feedback", {}).get("wake_cue") for t in current["triggers"]
         ) else None
@@ -276,6 +292,7 @@ def main(feedback=lambda update: None, stop_event=None, args=None):
         return
 
     engine = make_engine(config, rate)
+    state("wake")
 
     def capture(data, frames, timing, status):
         if playing.is_set():
@@ -326,6 +343,32 @@ def main(feedback=lambda update: None, stop_event=None, args=None):
                     discard_queued_audio()
                     engine.cancel()
                     print("Audio reset: discarded backlog and unfinished input.", file=sys.stderr)
+                # Arm follow-up capture only after speech playback and echo cleanup.
+                while not continuations.empty():
+                    trigger_id, llm_settings, generation = continuations.get_nowait()
+                    trigger = next((t for t in config["triggers"] if t["id"] == trigger_id), None)
+                    clean_settings = {k: v for k, v in llm_settings.items() if not k.startswith("_")}
+                    if (trigger and trigger.get("llm_fallback") == clean_settings and generation and
+                            Conversation(args.config, llm_settings.get("provider", "gemini")).current(generation)):
+                        timeout = llm_settings.get("follow_up_timeout_seconds", 10)
+                        if session_mode(llm_settings) == "timed":
+                            timeout = min(timeout, llm_settings.get("session_seconds", 300))
+                        discard_queued_audio()
+                        engine.cancel()
+                        engine.begin_follow_up(trigger, timeout, generation)
+                        engine.detector.active["wall_deadline"] = time.monotonic() + timeout
+                        engine.detector.active["next_generation_check"] = 0
+                active = engine.detector.active
+                if active and active.get("follow_up"):
+                    if time.monotonic() >= active["wall_deadline"]:
+                        engine.detector.finish(engine.audio_time, "follow_up_timeout")
+                        engine.cancel()
+                    elif time.monotonic() >= active["next_generation_check"]:
+                        active["next_generation_check"] = time.monotonic() + 0.25
+                        llm_settings = active["trigger"]["llm_fallback"]
+                        if not Conversation(args.config, llm_settings.get("provider", "gemini")).current(llm_settings["_continuation_generation"]):
+                            engine.detector.cancel("conversation_cleared")
+                            engine.cancel()
                 try:
                     data = audio.get(timeout=0.1)
                 except queue.Empty:
@@ -335,6 +378,7 @@ def main(feedback=lambda update: None, stop_event=None, args=None):
         finally:
             stop_event.set()
             engine.detector.cancel("listener_stopped")
+            state("off")
             executor.shutdown(wait=False)
             audio_executor.shutdown(wait=False, cancel_futures=True)
 

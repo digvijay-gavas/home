@@ -52,7 +52,11 @@
       "llm_fallback": {
         "enabled": true,
         "model": "gemini-3.5-flash-lite",
-        "max_words": 40
+        "max_words": 40,
+        "session_mode": "timed",
+        "session_seconds": 300,
+        "follow_up_enabled": true,
+        "follow_up_timeout_seconds": 10
       }
     },
     {

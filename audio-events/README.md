@@ -33,8 +33,8 @@ can be changed in the dialog. Replies cannot run scripts or control the computer
 The default is `gemini-3.5-flash-lite`. Google's
 [pricing page](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite)
 lists a free tier with quotas, and says free-tier content may be used to improve
-Google products. Only the captured command text and a fixed answer instruction
-are sent; audio, event history, configuration, and local action output stay local.
+Google products. The captured command text, active conversation context, and an answer instruction
+are sent; audio, the event-log database, configuration, and local action output stay local.
 Fallback is disabled by default and requires internet when enabled.
 
 The API key is saved separately as `gemini-api-key.txt` beside `config.json`,
@@ -56,7 +56,7 @@ queries resume that conversation, including after restarting the listener.
 Configured local actions still run first and are not added to that conversation.
 Answers use the same short-response popup and voice settings as Gemini.
 
-Click the floating Bobo icon and choose **Clear Claude conversation** to start
+Click the floating Bobo icon and choose **Clear LLM conversations** to start
 fresh on the next Claude query. Clearing also works while the listener is off.
 An in-flight reply from a cleared conversation is discarded. Clearing resets
 Bobo's session association; it does not delete the event log or Claude CLI's
@@ -68,11 +68,52 @@ reading files and running commands. It uses `--session-id` for the first turn
 and `--resume` for later turns, rather than joining your latest CLI conversation.
 See the official [Claude CLI documentation](https://code.claude.com/docs/en/headless).
 
-`config.claude.sqlite3` stores only the active session identifier and reset
+`config.claude.sqlite3` stores the active session identifier, last-use time, and reset
 generation. The separate `config.claude.work` folder is the CLI working directory.
 Both are local and ignored by Git. Different config files get separate sessions.
 Calls time out after 60 seconds and report short spoken errors without speaking
 CLI diagnostics. Bobo requires a current CLI supporting `--safe-mode`.
+
+## Session duration and spoken follow-ups
+
+For either provider, **LLM fallback… → Continue the same conversation** offers
+**Timed (idle)** or **Until cleared**. Timed sessions reset after the configured
+seconds of inactivity since the last successful reply (default 300 seconds).
+Until-cleared sessions have no time expiry. Both survive listener restarts.
+The menu's **Clear LLM conversations** resets both providers and stops an open
+follow-up window. This resets conversational context without erasing event logs
+or Claude CLI transcripts. Gemini stores up to the most recent 20 exchanges in
+the ignored local `config.gemini.sqlite3` context store.
+
+Enable **Listen without the wake phrase when the LLM asks for more information**
+to allow a spoken dialogue. The model must explicitly return a boolean
+`needs_follow_up: true` together with its spoken question. Bobo speaks the
+question, discards speaker echo, then captures your answer without another
+“Hey Bobo.” That answer returns to the same provider and session. An answer in
+this window is treated as dialogue even if its words match a configured action.
+After an ordinary final answer, Bobo returns to listening for the wake phrase.
+
+**Follow-up listening limit** sets a hard capture window (default 10 seconds,
+range 3–120). Silence or an unfinished answer at the limit ends the window
+without sending an empty or partial turn to the LLM. A timed session shorter
+than this limit also shortens the window. Clearing, stopping the listener, or
+changing settings cancels capture. Keeping session context does not keep
+follow-up capture open indefinitely. Audio is decoded locally in memory; only
+recognized text is sent to the provider, and no audio recording is saved.
+
+The floating icon shows the current state independently of popup feedback:
+
+| Icon | State |
+| --- | --- |
+| Green **B** | Waiting for the wake phrase |
+| Pulsing blue **1** | Listening for the first question |
+| Rotating amber ring | Waiting for an action or LLM reply |
+| Pulsing teal **♪** | Speaking a response |
+| Pulsing purple **2** with shrinking ring | Listening for a follow-up answer |
+
+The menu's status line shows the follow-up seconds remaining. At the threshold,
+the icon returns to **B**. Status sharing contains phase and timing only, with
+no speech text. Restart Bobo after updating code to load the new icon and menu.
 
 ## Install and launch
 
